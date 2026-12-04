@@ -6,12 +6,12 @@
 	"resources": {
 		"credentialDocumentation": [
 			{
-				"url": "https://github.com/abogitoff/n8n-nodes-fuxux?tab=readme-ov-file#credentials"
+				"url": "https://www.fuxux.com/docs/api"
 			}
 		],
 		"primaryDocumentation": [
 			{
-				"url": "https://github.com/abogitoff/n8n-nodes-fuxux?tab=readme-ov-file"
+				"url": "https://www.fuxux.com/docs/automations"
 			}
 		]
 	}

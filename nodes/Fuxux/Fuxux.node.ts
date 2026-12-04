@@ -8,7 +8,12 @@ import type {
 	INodeTypeDescription,
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
-import { buildCreatePostBody, type CreatePostInput } from './shared/createPost';
+import {
+	buildCreatePostBody,
+	parseScheduledAt,
+	readPublishOutcome,
+	type CreatePostInput,
+} from './shared/createPost';
 import { PLATFORMS, PLATFORM_IDS, platformName } from './shared/platforms';
 import { fuxuxApiRequest, fuxuxListPosts } from './shared/transport';
 
@@ -309,17 +314,20 @@ export class Fuxux implements INodeType {
 				displayOptions: { show: { resource: ['post'], operation: ['getAll'] } },
 				default: false,
 				description: 'Whether to return all results or only up to a given limit',
+				hint: 'Returns at most 2,000 posts.',
 			},
 			{
 				displayName: 'Limit',
 				name: 'limit',
 				type: 'number',
-				typeOptions: { minValue: 1 },
+				// Review 27 Nov: the same 2,000 cap as Return All, said up front.
+				typeOptions: { minValue: 1, maxValue: 2000 },
 				displayOptions: {
 					show: { resource: ['post'], operation: ['getAll'], returnAll: [false] },
 				},
 				default: 50,
 				description: 'Max number of results to return',
+				hint: 'Up to 2,000 posts.',
 			},
 			{
 				displayName: 'Filters',
@@ -357,7 +365,14 @@ export class Fuxux implements INodeType {
 							{ name: 'All', value: 'all' },
 							{ name: 'Draft', value: 'draft' },
 							{ name: 'Failed', value: 'failed' },
+							{
+								name: 'Has Failed',
+								value: 'has_failed',
+								description:
+									'Finished posts that failed on at least one platform, including posts that went out elsewhere',
+							},
 							{ name: 'Published', value: 'published' },
+							{ name: 'Publishing', value: 'publishing' },
 							{ name: 'Scheduled', value: 'scheduled' },
 						],
 						default: 'all',
@@ -385,11 +400,14 @@ export class Fuxux implements INodeType {
 				const accounts = (data.accounts as IDataObject[] | undefined) ?? [];
 				return (
 					accounts
-						// Only accounts this node can post to: not Reddit (web app only)
-						// and not reminder accounts, which Fuxux never publishes to itself.
+						// Only accounts this node can post to: not Reddit (web app only),
+						// not reminder accounts, which Fuxux never publishes to itself, and
+						// not accounts beyond the plan's account limit, which Fuxux refuses.
 						.filter(
 							(account) =>
-								PLATFORM_IDS.includes(String(account.platform)) && !account.via_reminder,
+								PLATFORM_IDS.includes(String(account.platform)) &&
+								!account.via_reminder &&
+								!account.over_plan_limit,
 						)
 						.map((account) => {
 							const platform = String(account.platform);
@@ -426,6 +444,18 @@ export class Fuxux implements INodeType {
 						((options.overrides as IDataObject | undefined)?.caption as
 							| CreatePostInput['overrides']
 							| undefined) ?? [];
+					// The same key on every try of this item in this pass: with
+					// "Retry On Fail" on, a try whose answer was lost (timeout, 5xx
+					// after the post was made) is recognised by Fuxux and does not
+					// create the post a second time. The run index keeps the passes
+					// of a loop apart: the item index restarts at 0 on each one.
+					const runIndex = Number(this.getWorkflowDataProxy(i).$runIndex) || 0;
+					const idempotencyKey = `n8n-${this.getExecutionId()}-${this.getNode().id}-${runIndex}-${i}`;
+					// A video on Publish Now is sent "90 s from now". Fuxux compares
+					// bodies under one key, so a retry must send the same time: it is
+					// kept in the node's context, which lasts for the execution.
+					const nodeContext = this.getContext('node');
+					const firstTries = (nodeContext.fuxuxFirstTry ??= {}) as Record<string, number>;
 					let body: IDataObject;
 					try {
 						body = buildCreatePostBody({
@@ -437,13 +467,27 @@ export class Fuxux implements INodeType {
 							mediaUrls: (options.mediaUrls as string[] | undefined) ?? [],
 							note: (options.note as string | undefined) ?? '',
 							accountId: (options.accountId as string | undefined) ?? '',
+							timezone: this.getTimezone(),
+							now: () => (firstTries[idempotencyKey] ??= Date.now()),
 						}) as unknown as IDataObject;
 					} catch (error) {
 						throw new NodeOperationError(this.getNode(), (error as Error).message, {
 							itemIndex: i,
 						});
 					}
-					result = await fuxuxApiRequest.call(this, 'POST', '/api/posts', {}, body);
+					const response = await fuxuxApiRequest.call(this, 'POST', '/api/posts', {}, body, {
+						'Idempotency-Key': idempotencyKey,
+					});
+					const { output, failure } = readPublishOutcome(response);
+					if (failure) {
+						if (!this.continueOnFail()) {
+							throw new NodeOperationError(this.getNode(), failure, { itemIndex: i });
+						}
+						// Keeps the post id and per-account results next to the error.
+						returnData.push({ json: { ...output, error: failure }, pairedItem: { item: i } });
+						continue;
+					}
+					result = output;
 				} else if (operation === 'get') {
 					const postId = this.getNodeParameter('postId', i) as string;
 					result = await fuxuxApiRequest.call(
@@ -464,8 +508,9 @@ export class Fuxux implements INodeType {
 					const fields = this.getNodeParameter('updateFields', i, {}) as IDataObject;
 					const body: IDataObject = {};
 					if (fields.scheduledAt) {
-						const when = new Date(fields.scheduledAt as string);
-						if (Number.isNaN(when.getTime())) {
+						// Read in the workflow's time zone when it has no offset (Review 27 Nov).
+						const when = parseScheduledAt(String(fields.scheduledAt), this.getTimezone());
+						if (!when) {
 							throw new NodeOperationError(this.getNode(), '"Scheduled At" is not a valid date.', {
 								itemIndex: i,
 							});
@@ -503,7 +548,9 @@ export class Fuxux implements INodeType {
 					);
 				} else {
 					const returnAll = this.getNodeParameter('returnAll', i, false) as boolean;
-					const limit = returnAll ? 2000 : (this.getNodeParameter('limit', i, 50) as number);
+					const limit = returnAll
+						? 2000
+						: Math.min(2000, Math.max(1, Number(this.getNodeParameter('limit', i, 50)) || 50));
 					const filters = this.getNodeParameter('filters', i, {}) as IDataObject;
 					const qs: IDataObject = {};
 					if (filters.status && filters.status !== 'all') qs.status = filters.status;

@@ -8,6 +8,14 @@ const { pickNew, toItem, hasFailure, queryFor } = require('../dist/nodes/Fuxux/s
 const { Fuxux } = require('../dist/nodes/Fuxux/Fuxux.node.js');
 const { FuxuxTrigger } = require('../dist/nodes/Fuxux/FuxuxTrigger.node.js');
 const { FuxuxApi } = require('../dist/credentials/FuxuxApi.credentials.js');
+const transport = require('../dist/nodes/Fuxux/shared/transport.js');
+const { parseScheduledAt } = require('../dist/nodes/Fuxux/shared/createPost.js');
+
+// A rate-limited page waits before its one retry; the tests record the wait instead.
+const waits = [];
+transport.pageRetry.wait = async (ms) => {
+	waits.push(ms);
+};
 
 const NOW = Date.parse('2026-10-10T12:00:00.000Z');
 
@@ -60,6 +68,30 @@ test('create: schedule needs a valid time and sends it as ISO', () => {
 	});
 	assert.equal(body.scheduled_at, '2026-10-12T07:00:00.000Z');
 	assert.equal(body.draft, undefined);
+});
+
+test('create: a Scheduled At without an offset is read in the workflow time zone (Review 27 Nov)', () => {
+	const at = (scheduledAt, timezone) =>
+		buildCreatePostBody({ mode: 'schedule', platforms: ['linkedin'], caption: 'Hi', scheduledAt, timezone }).scheduled_at;
+	assert.equal(at('2026-10-12T09:00:00', 'Europe/Madrid'), '2026-10-12T07:00:00.000Z');
+	assert.equal(at('2026-12-12T09:00', 'Europe/Madrid'), '2026-12-12T08:00:00.000Z');
+	assert.equal(at('2026-07-01 18:30:00', 'America/New_York'), '2026-07-01T22:30:00.000Z');
+	assert.equal(at('2026-10-12T09:00:00Z', 'Europe/Madrid'), '2026-10-12T09:00:00.000Z');
+	assert.equal(at('2026-10-12T09:00:00+05:30', 'Europe/Madrid'), '2026-10-12T03:30:00.000Z');
+	assert.equal(at('2026-10-12T09:00:00', 'UTC'), '2026-10-12T09:00:00.000Z');
+	// Daylight saving: 03:30 on 25 Oct 2026 in Madrid is after the change back (CET, +01:00).
+	assert.equal(at('2026-10-25T03:30:00', 'Europe/Madrid'), '2026-10-25T02:30:00.000Z');
+	assert.equal(parseScheduledAt('nope', 'Europe/Madrid'), null);
+});
+
+test('node: Update reads a Scheduled At without an offset in the workflow time zone', async () => {
+	const ctx = fakeContext({
+		params: { resource: 'post', operation: 'update', postId: 'p1', updateFields: { scheduledAt: '2026-10-12T09:00:00' } },
+		answers: [{ post: { id: 'p1' } }],
+		timezone: 'Europe/Madrid',
+	});
+	await new Fuxux().execute.call(ctx);
+	assert.equal(ctx.calls[0].body.scheduled_at, '2026-10-12T07:00:00.000Z');
 });
 
 test('create: media is trimmed, blanks dropped, capped at four', () => {
@@ -157,18 +189,79 @@ test('trigger: a partial failure counts as failed and says where and why', () =>
 
 test('trigger: each event asks the API for the right list', () => {
 	assert.deepEqual(queryFor('postPublished'), { status: 'published', order: 'published_at_desc' });
-	assert.deepEqual(queryFor('postFailed'), { status: 'all', order: 'updated_at_desc' });
+	assert.deepEqual(queryFor('postFailed'), {
+		status: 'has_failed',
+		order: 'updated_at_desc',
+		include: 'updated_at,failed_at',
+	});
+});
+
+test('trigger: the same post failing again later fires again', () => {
+	const failedAt = (at) => ({ ...post('f', 'failed'), updated_at: at });
+	const first = pickNew('postFailed', [failedAt('2026-10-10T10:00:00Z')], []);
+	assert.equal(first.fresh.length, 1);
+	const same = pickNew('postFailed', [failedAt('2026-10-10T10:00:00Z')], first.seen);
+	assert.equal(same.fresh.length, 0);
+	const again = pickNew('postFailed', [failedAt('2026-10-11T10:00:00Z')], same.seen);
+	assert.equal(again.fresh.length, 1);
+});
+
+test('trigger: failures remembered by an older version are not replayed after the upgrade', () => {
+	const failed = { ...post('old', 'failed'), updated_at: '2026-10-10T10:00:00Z' };
+	const upgraded = pickNew('postFailed', [failed], ['old']);
+	assert.equal(upgraded.fresh.length, 0);
+	const later = pickNew('postFailed', [{ ...failed, updated_at: '2026-10-12T10:00:00Z' }], upgraded.seen);
+	assert.equal(later.fresh.length, 1);
+});
+
+test('trigger: a failure is keyed on failed_at, so later changes to the post do not fire it again', () => {
+	const failed = (updatedAt) => ({
+		...post('n', 'published', [{ platform: 'linkedin', status: 'failed' }]),
+		updated_at: updatedAt,
+		failed_at: '2026-12-01T09:01:00.000Z',
+	});
+	const first = pickNew('postFailed', [failed('2026-12-01T09:01:00.000Z')], []);
+	assert.equal(first.fresh.length, 1);
+	const touched = pickNew('postFailed', [failed('2026-12-01T10:30:00.000Z')], first.seen);
+	assert.equal(touched.fresh.length, 0);
+	const again = pickNew(
+		'postFailed',
+		[{ ...failed('2026-12-02T08:00:00.000Z'), failed_at: '2026-12-02T08:00:00.000Z' }],
+		touched.seen,
+	);
+	assert.equal(again.fresh.length, 1);
+	assert.equal(toItem('postFailed', again.fresh[0]).failed_at, '2026-12-02T08:00:00.000Z');
+});
+
+test('trigger: an older failure is keyed on failed_at too, so touching the post does not fire it again (Review 27 Nov)', () => {
+	const old = { ...post('o', 'failed'), updated_at: '2026-11-20T10:00:05.000Z', failed_at: '2026-11-20T10:00:01.000Z' };
+	const first = pickNew('postFailed', [old], []).seen;
+	const touched = pickNew('postFailed', [{ ...old, updated_at: '2026-11-25T08:00:00.000Z' }], first);
+	assert.equal(touched.fresh.length, 0);
+	const noFailedAt = { ...post('u', 'failed'), updated_at: '2026-11-20T10:00:05.000Z', failed_at: null };
+	assert.deepEqual(pickNew('postFailed', [noFailedAt], undefined).seen, ['u:2026-11-20T10:00:05.000Z']);
+});
+
+test('trigger: posts still publishing or sent back to scheduled are not failures yet', () => {
+	const failedTarget = [{ platform: 'linkedin', status: 'failed' }];
+	assert.equal(hasFailure(post('p', 'publishing', failedTarget)), false);
+	assert.equal(hasFailure(post('s', 'scheduled', failedTarget)), false);
+	assert.equal(hasFailure(post('d', 'published', failedTarget)), true);
 });
 
 // ── The nodes themselves, with a fake context ───────────────────────────────
 
-function fakeContext({ params, answers, mode = 'trigger', staticData = {}, continueOnFail = false }) {
+function fakeContext({ params, answers, mode = 'trigger', staticData = {}, continueOnFail = false, runIndex = 0, nodeContext = {}, timezone = 'UTC' }) {
 	const calls = [];
 	return {
 		calls,
 		staticData,
 		getInputData: () => [{ json: {} }],
-		getNode: () => ({ name: 'Fuxux', type: 'n8n-nodes-fuxux.fuxux', typeVersion: 1, position: [0, 0], parameters: {} }),
+		getNode: () => ({ id: 'node-1', name: 'Fuxux', type: 'n8n-nodes-fuxux.fuxux', typeVersion: 1, position: [0, 0], parameters: {} }),
+		getExecutionId: () => 'exec-1',
+		getTimezone: () => timezone,
+		getWorkflowDataProxy: () => ({ $runIndex: runIndex }),
+		getContext: () => nodeContext,
 		getMode: () => mode,
 		getWorkflowStaticData: () => staticData,
 		continueOnFail: () => continueOnFail,
@@ -204,7 +297,76 @@ test('node: Create sends one POST to production with the built body', async () =
 	assert.equal(ctx.calls[0].method, 'POST');
 	assert.equal(ctx.calls[0].url, 'https://www.fuxux.com/api/posts');
 	assert.deepEqual(ctx.calls[0].body, { captions: { linkedin: 'Hello', bluesky: 'Hi sky' }, prompt: 'idea', draft: true });
+	assert.equal(ctx.calls[0].headers['Idempotency-Key'], 'n8n-exec-1-node-1-0-0');
 	assert.deepEqual(items[0].json, { post: { id: 'p1', status: 'draft' } });
+});
+
+const publishParams = { resource: 'post', operation: 'create', mode: 'publish', platforms: ['linkedin'], caption: 'Hi', options: {} };
+
+test('node: each loop pass gets its own key, retries of one pass keep it', async () => {
+	const send = async (runIndex) => {
+		const ctx = fakeContext({ params: publishParams, runIndex, answers: [{ post: { id: 'p', status: 'published' }, results: [] }] });
+		await new Fuxux().execute.call(ctx);
+		return ctx.calls[0].headers['Idempotency-Key'];
+	};
+	assert.equal(await send(0), await send(0));
+	assert.notEqual(await send(0), await send(1));
+});
+
+test('node: a retried video sends the same time, so the key still matches', async () => {
+	const nodeContext = {};
+	const params = { ...publishParams, options: { mediaUrls: ['https://a/c.mp4'] } };
+	const send = async () => {
+		const ctx = fakeContext({ params, nodeContext, answers: [{ post: { id: 'p', status: 'scheduled' } }] });
+		await new Fuxux().execute.call(ctx);
+		return ctx.calls[0].body.scheduled_at;
+	};
+	const first = await send();
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	assert.equal(await send(), first);
+});
+
+const allFailed = {
+	post: { id: 'p', status: 'failed' },
+	results: [{ platform: 'linkedin', account_id: 'a', success: false, error: 'Token expired' }],
+};
+
+test('node: a post that failed everywhere is an error', async () => {
+	const ctx = fakeContext({ params: publishParams, answers: [allFailed] });
+	await assert.rejects(() => new Fuxux().execute.call(ctx), /any account.*linkedin: Token expired/);
+});
+
+test('node: with Continue On Fail a failed post keeps its id and results', async () => {
+	const ctx = fakeContext({ params: publishParams, answers: [allFailed], continueOnFail: true });
+	const [items] = await new Fuxux().execute.call(ctx);
+	assert.equal(items.length, 1);
+	assert.match(items[0].json.error, /Token expired/);
+	assert.equal(items[0].json.post.id, 'p');
+});
+
+test('node: a partial failure succeeds and names the failed accounts', async () => {
+	const ctx = fakeContext({
+		params: publishParams,
+		answers: [{
+			post: { id: 'p', status: 'published' },
+			results: [
+				{ platform: 'twitter', success: true },
+				{ platform: 'linkedin', success: false, error: 'Token expired' },
+				{ platform: 'threads', success: false, still_processing: true, error: 'Waiting' },
+			],
+		}],
+	});
+	const [items] = await new Fuxux().execute.call(ctx);
+	assert.equal(items[0].json.is_partial_failure, true);
+	assert.deepEqual(items[0].json.failed_platforms, ['linkedin']);
+	assert.equal(items[0].json.failed_reasons, 'linkedin: Token expired');
+});
+
+test('node: a replay without results is passed through', async () => {
+	const replay = { post: { id: 'p', status: 'scheduled', scheduled_at: '2026-12-01T00:00:00.000Z' }, idempotent_replay: true };
+	const ctx = fakeContext({ params: publishParams, answers: [replay] });
+	const [items] = await new Fuxux().execute.call(ctx);
+	assert.deepEqual(items[0].json, replay);
 });
 
 test('node: a field problem stops before any request', async () => {
@@ -359,7 +521,9 @@ test('credential: the key is sent as a bearer token and tested against productio
 	const credential = new FuxuxApi();
 	assert.equal(credential.name, 'fuxuxApi');
 	assert.equal(credential.authenticate.properties.headers.Authorization, '=Bearer {{$credentials?.apiKey}}');
-	assert.equal(credential.test.request.baseURL + credential.test.request.url, 'https://www.fuxux.com/api/settings/profile');
+	// Review 27 Nov: reading a post, which a browser-extension key is refused.
+	assert.equal(credential.test.request.baseURL + credential.test.request.url, 'https://www.fuxux.com/api/posts');
+	assert.deepEqual(credential.test.request.qs, { limit: 1 });
 	assert.equal(credential.properties[0].typeOptions.password, true);
 });
 
@@ -372,4 +536,116 @@ test('package: n8n finds the built files it is told about', () => {
 	}
 	assert.ok(pkg.keywords.includes('n8n-community-node-package'));
 	assert.ok(fs.existsSync(path.join(__dirname, '..', 'dist/icons/fuxux.svg')));
+});
+
+test('node: a 429 says how long to wait, from Retry-After', async () => {
+	const limited = Object.assign(new Error('Too many requests'), {
+		httpCode: '429',
+		response: { status: 429, headers: { 'retry-after': '42' } },
+	});
+	const ctx = fakeContext({
+		params: { resource: 'post', operation: 'getAll', returnAll: false, limit: 5, filters: { status: 'all' } },
+		answers: [limited, limited],
+	});
+	waits.length = 0;
+	await assert.rejects(
+		() => new Fuxux().execute.call(ctx),
+		(err) => /Try again in 42 seconds/.test(err.description) && /42000 ms/.test(err.description),
+	);
+	assert.deepEqual(waits, [42000]);
+	assert.equal(ctx.calls.length, 2);
+});
+
+test('node: a 429 without Retry-After keeps the general hint', async () => {
+	const limited = Object.assign(new Error('Too many requests'), { httpCode: '429', response: { status: 429 } });
+	const ctx = fakeContext({
+		params: { resource: 'post', operation: 'getAll', returnAll: false, limit: 5, filters: { status: 'all' } },
+		answers: [limited, limited],
+	});
+	await assert.rejects(() => new Fuxux().execute.call(ctx), (err) => /Wait a minute/.test(err.description));
+});
+
+test('node: Get Many waits once on a 429 (capped at 60 s) and keeps reading (Review 27 Nov)', async () => {
+	const limited = Object.assign(new Error('Too many requests'), {
+		httpCode: '429',
+		response: { status: 429, headers: { 'retry-after': '600' } },
+	});
+	const page = (ids, hasMore) => ({ posts: ids.map((id) => ({ id })), hasMore, nextOffset: ids.length });
+	const ctx = fakeContext({
+		params: { resource: 'post', operation: 'getAll', returnAll: true, filters: { status: 'all' } },
+		answers: [page(['a'], true), limited, page(['b'], false)],
+	});
+	waits.length = 0;
+	const [items] = await new Fuxux().execute.call(ctx);
+	assert.deepEqual(items.map((i) => i.json.id), ['a', 'b']);
+	assert.deepEqual(waits, [60000]);
+	assert.equal(ctx.calls[1].qs.offset, 1);
+	assert.equal(ctx.calls[2].qs.offset, 1);
+});
+
+test('node: Get Many says how many posts were read when the retry is refused too', async () => {
+	const limited = Object.assign(new Error('Too many requests'), { httpCode: '429', response: { status: 429 } });
+	const ctx = fakeContext({
+		params: { resource: 'post', operation: 'getAll', returnAll: true, filters: { status: 'all' } },
+		answers: [{ posts: [{ id: 'a' }, { id: 'b' }], hasMore: true, nextOffset: 2 }, limited, limited],
+	});
+	await assert.rejects(() => new Fuxux().execute.call(ctx), (err) => /after 2 posts were read/.test(err.description));
+	assert.equal(ctx.calls.length, 3);
+});
+
+test('node: the Limit field says the 2,000 cap', () => {
+	const limit = new Fuxux().description.properties.find((p) => p.name === 'limit');
+	assert.equal(limit.typeOptions.maxValue, 2000);
+	assert.match(limit.hint, /2,000/);
+});
+
+test('node: a plan limit (403 with a code) is not called a key problem', async () => {
+	const refused = Object.assign(new Error('Request failed with status code 403'), {
+		httpCode: '403',
+		response: { status: 403, body: { error: 'Monthly post limit reached', code: 'post_quota_reached' } },
+	});
+	const ctx = fakeContext({
+		params: { resource: 'post', operation: 'getAll', returnAll: false, limit: 5, filters: { status: 'all' } },
+		answers: [refused],
+	});
+	await assert.rejects(
+		() => new Fuxux().execute.call(ctx),
+		(err) => /limit of your Fuxux plan/.test(err.description) && /API key is fine/.test(err.description),
+	);
+});
+
+test('node: an extension key gets its own hint', async () => {
+	const refused = Object.assign(new Error('Request failed with status code 403'), {
+		httpCode: '403',
+		response: { status: 403, data: JSON.stringify({ error: 'Extension key', code: 'extension_key_only' }) },
+	});
+	const ctx = fakeContext({
+		params: { resource: 'post', operation: 'getAll', returnAll: false, limit: 5, filters: { status: 'all' } },
+		answers: [refused],
+	});
+	await assert.rejects(() => new Fuxux().execute.call(ctx), (err) => /browser extension/.test(err.description));
+});
+
+test('node: the account picker leaves out reminder and over-the-plan-limit accounts', async () => {
+	const ctx = fakeContext({
+		answers: [
+			{
+				accounts: [
+					{ id: '1', platform: 'linkedin', platform_username: 'a', status: 'connected' },
+					{ id: '2', platform: 'linkedin', platform_username: 'b', status: 'connected', over_plan_limit: true },
+					{ id: '3', platform: 'instagram', platform_username: 'c', status: 'connected', via_reminder: true },
+				],
+			},
+		],
+	});
+	const options = await new Fuxux().methods.loadOptions.getAccounts.call(ctx);
+	assert.deepEqual(options.map((o) => o.value), ['1']);
+});
+
+test('node: Get Many offers Has Failed and Publishing', () => {
+	const filters = new Fuxux().description.properties.find((p) => p.name === 'filters');
+	const status = filters.options.find((o) => o.name === 'status');
+	const values = status.options.map((o) => o.value);
+	assert.ok(values.includes('has_failed'));
+	assert.ok(values.includes('publishing'));
 });

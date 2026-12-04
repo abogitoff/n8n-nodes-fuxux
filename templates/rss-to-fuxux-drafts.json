@@ -1,0 +1,84 @@
+{
+  "name": "New blog post → social drafts in Fuxux (LinkedIn, Bluesky, Threads)",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "feedUrl": "https://example.com/feed.xml"
+      },
+      "id": "5f2b6c1e-1a2b-4c3d-9e8f-000000000001",
+      "name": "New post in your RSS feed",
+      "type": "n8n-nodes-base.rssFeedReadTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "notes": "Replace the feed URL with your blog's RSS or Atom feed. Checks once an hour; only new items fire."
+    },
+    {
+      "parameters": {
+        "resource": "post",
+        "operation": "create",
+        "mode": "draft",
+        "platforms": [
+          "linkedin",
+          "bluesky",
+          "threads"
+        ],
+        "caption": "={{ $json.title }}\n\n{{ (() => { const s = ($json.contentSnippet || '').replace(/\\s+/g, ' ').trim(); return s.length > 200 ? s.slice(0, 200).replace(/\\s+\\S*$/, '') + '…' : s; })() }}\n\n{{ $json.link }}",
+        "options": {
+          "overrides": {
+            "caption": [
+              {
+                "platform": "bluesky",
+                "caption": "={{ $json.title }}\n\n{{ $json.link }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "5f2b6c1e-1a2b-4c3d-9e8f-000000000002",
+      "name": "Save drafts in Fuxux",
+      "type": "n8n-nodes-fuxux.fuxux",
+      "typeVersion": 1,
+      "position": [
+        320,
+        0
+      ],
+      "credentials": {
+        "fuxuxApi": {
+          "id": "",
+          "name": "Fuxux account"
+        }
+      },
+      "notes": "Saves a draft for each platform so you can review it in your Fuxux calendar. Switch Mode to Publish Now or Schedule for Later when you trust it. Bluesky gets a shorter caption because of its 300-character limit."
+    }
+  ],
+  "connections": {
+    "New post in your RSS feed": {
+      "main": [
+        [
+          {
+            "node": "Save drafts in Fuxux",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

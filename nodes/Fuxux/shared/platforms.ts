@@ -9,6 +9,8 @@ export const PLATFORMS = [
 	{ name: 'Kick', value: 'kick' },
 	{ name: 'LinkedIn', value: 'linkedin' },
 	{ name: 'Pinterest', value: 'pinterest' },
+	{ name: 'Slack', value: 'slack' },
+	{ name: 'Telegram', value: 'telegram' },
 	{ name: 'Threads', value: 'threads' },
 	{ name: 'TikTok', value: 'tiktok' },
 	{ name: 'Twitch', value: 'twitch' },

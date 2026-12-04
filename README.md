@@ -2,7 +2,7 @@
 
 This is an n8n community node. It lets you use [Fuxux](https://www.fuxux.com) in your n8n workflows.
 
-Fuxux is a social media scheduler. You write a post once and it goes out to Instagram, TikTok, YouTube, LinkedIn, X, Facebook, Threads, Bluesky, Pinterest, Discord, Kick and Twitch, each with its own caption if you want one.
+Fuxux is a social media scheduler. You write a post once and it goes out to Instagram, TikTok, YouTube, LinkedIn, X, Facebook, Threads, Bluesky, Pinterest, Discord, Kick, Twitch, Telegram and Slack, each with its own caption if you want one.
 
 [n8n](https://n8n.io/) is a [fair-code licensed](https://docs.n8n.io/reference/license/) workflow automation platform.
 
@@ -26,7 +26,7 @@ Follow the [installation guide](https://docs.n8n.io/integrations/community-nodes
 
 - **Create**: publish now, schedule for later, or save a draft. Pick the platforms and write one caption for all of them, or give a platform its own caption under Options.
 - **Get**: one post, with the result on each platform.
-- **Get Many**: list posts, filtered by status (scheduled, published, draft, failed) or by month.
+- **Get Many**: list posts, filtered by status (scheduled, publishing, published, draft, failed, or has failed: failed on at least one platform) or by month.
 - **Update**: move a scheduled post to another time, or change its captions or media.
 - **Delete**: remove a post.
 
@@ -41,7 +41,7 @@ The node can also be used as a tool by an n8n AI Agent.
 Checks Fuxux on the schedule you set and starts the workflow for each new post.
 
 - **Post Published**: a post went out on at least one platform.
-- **Post Failed**: a post failed on at least one platform, including posts that went out on some platforms and failed on others. `failed_platforms` and `failed_reasons` say where and why.
+- **Post Failed**: a post failed on at least one platform, including posts that went out on some platforms and failed on others. `failed_platforms` and `failed_reasons` say where and why, `failed_at` when. Each failure fires once; a post still publishing or waiting to try again fires when it has finished.
 
 When you switch a workflow on, posts that already exist are not replayed: only posts published or failed from then on start it.
 
@@ -53,7 +53,7 @@ You need a Fuxux account and an API key.
 2. Open the **API keys** page and create a key. It starts with `fx_live_` and is shown only once, so copy it straight away.
 3. In n8n, create a **Fuxux API** credential and paste the key.
 
-API keys need the API add-on, which is available on any paid Fuxux plan. Use a separate key for n8n, so you can revoke it without disconnecting anything else.
+API keys come with every paid Fuxux plan (Creator, Growth or Pro), at no extra cost. Use a separate key for n8n, so you can revoke it without disconnecting anything else.
 
 ## Compatibility
 

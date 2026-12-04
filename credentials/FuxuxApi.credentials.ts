@@ -24,7 +24,7 @@ export class FuxuxApi implements ICredentialType {
 			default: '',
 			required: true,
 			description:
-				'Create one on the API keys page in Fuxux (it starts with fx_live_). The full key is shown only once. API keys need the API add-on on a paid plan.',
+				'Create one on the API keys page in Fuxux (it starts with fx_live_). The full key is shown only once. API keys come with every paid plan.',
 		},
 	];
 
@@ -37,11 +37,16 @@ export class FuxuxApi implements ICredentialType {
 		},
 	};
 
+	// Review 27 Nov: the profile answers for a key made by the browser
+	// extension too, so such a key passed this test and then failed on every
+	// call. Reading one post is refused for it (and for an account without API
+	// access), like the Zapier app's connection test.
 	test: ICredentialTestRequest = {
 		request: {
 			baseURL: 'https://www.fuxux.com',
-			url: '/api/settings/profile',
+			url: '/api/posts',
 			method: 'GET',
+			qs: { limit: 1 },
 		},
 	};
 }

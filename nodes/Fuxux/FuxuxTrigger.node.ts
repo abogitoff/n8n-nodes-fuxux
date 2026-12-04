@@ -6,7 +6,15 @@ import type {
 } from 'n8n-workflow';
 import { NodeConnectionTypes } from 'n8n-workflow';
 import { fuxuxListPosts } from './shared/transport';
-import { hasFailure, pickNew, queryFor, toItem, type TriggerEvent } from './shared/triggerEvents';
+import {
+	hasFailure,
+	keepReading,
+	MAX_PAGES_PER_POLL,
+	pickNew,
+	queryFor,
+	toItem,
+	type TriggerEvent,
+} from './shared/triggerEvents';
 
 export class FuxuxTrigger implements INodeType {
 	description: INodeTypeDescription = {
@@ -56,8 +64,12 @@ export class FuxuxTrigger implements INodeType {
 
 	async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
 		const event = this.getNodeParameter('event') as TriggerEvent;
-		// One page of 50 per poll: Fuxux limits how often a key may ask.
-		const posts = await fuxuxListPosts.call(this, queryFor(event), 50);
+		// Pages of 50, few per poll (Fuxux limits how often a key may ask): a
+		// further page only while "published" pages still end in posts from
+		// the last day, so a bulk schedule going out is read in full.
+		const posts = await fuxuxListPosts.call(this, queryFor(event), 50 * MAX_PAGES_PER_POLL, (batch) =>
+			keepReading(event, batch),
+		);
 
 		// "Fetch test event" in the editor: show the latest matching post, and
 		// leave what the live trigger remembers alone.
