@@ -1,0 +1,248 @@
+{
+  "name": "Turn new blog posts into social drafts with images for up to 7 networks with Fuxux",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Turn new blog posts into social drafts with images for up to 7 networks\n\nEvery new article in your RSS feed becomes a ready-to-review draft in Fuxux, with the article's share image and a caption sized for each network.\n\n### How it works\n1. **RSS Feed Trigger** checks your feed every hour and fires once per new article.\n2. **Read the article page** opens the article and **Find image and summary** takes its share image (og:image) and description, falling back to the feed's summary.\n3. **Build captions per network** writes a long caption (title, summary, link, up to 3 hashtags from the categories) and short ones that fit X (280 characters, links count as 23) and Bluesky (300). Instagram and Pinterest are added only when a JPG or PNG image was found, since they need one.\n4. **Save drafts in Fuxux** creates one draft with all of it. Nothing is published until you approve it in your Fuxux calendar.\n\n### Setup\n1. Replace the feed URL in the trigger with your blog's RSS or Atom feed.\n2. Select your Fuxux credential in **Save drafts in Fuxux**.\n3. Edit the network lists at the top of the Code node to match the networks you connected in Fuxux.\n4. Activate the workflow.\n\n### Customization\n- Change Mode to **Schedule for Later** or **Publish Now** once you trust the drafts.\n- Change the summary length or hashtag rules in the Code node.\n\n### Requirements\n- Self-hosted n8n with the community node **n8n-nodes-fuxux** (tested with 0.2.2). Install it in Settings > Community nodes ([guide](https://docs.n8n.io/integrations/community-nodes/installation/)).\n- A Fuxux account and an API key from fuxux.com/api-keys. Add it as a \"Fuxux API\" credential.",
+        "height": 860,
+        "width": 520
+      },
+      "id": "1b016cd3-6f6d-488c-bf6f-14cdc4bb65d7",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -620,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Read the feed\nFires once per new article. Point it at your own feed.",
+        "height": 320,
+        "width": 260,
+        "color": 7
+      },
+      "id": "1998be2b-6f39-4117-a57e-4523809e2fb4",
+      "name": "Section read",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Get the image and summary\nFrom the article page itself. A page that fails to load still gets a text draft.",
+        "height": 320,
+        "width": 500,
+        "color": 7
+      },
+      "id": "39374c3b-eb83-40b2-83dd-0434fbe1a455",
+      "name": "Section enrich",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        220,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Write and save\nOne long caption, short ones for X and Bluesky, saved as a draft.",
+        "height": 320,
+        "width": 500,
+        "color": 7
+      },
+      "id": "3c5b4e1a-8e56-40e2-8ff3-56c4cba47cca",
+      "name": "Section captions",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        740,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "feedUrl": "https://www.fuxux.com/blog/rss.xml"
+      },
+      "id": "59fbb33e-7e51-411b-9bc0-584819a78dcc",
+      "name": "New article in your feed",
+      "type": "n8n-nodes-base.rssFeedReadTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.link }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "html"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "57aada2a-12c7-4e54-b14c-0e68ec57339d",
+      "name": "Read the article page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        280,
+        60
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "extractHtmlContent",
+        "dataPropertyName": "html",
+        "extractionValues": {
+          "values": [
+            {
+              "key": "ogImage",
+              "cssSelector": "meta[property=\"og:image\"]",
+              "returnValue": "attribute",
+              "attribute": "content"
+            },
+            {
+              "key": "twitterImage",
+              "cssSelector": "meta[name=\"twitter:image\"]",
+              "returnValue": "attribute",
+              "attribute": "content"
+            },
+            {
+              "key": "description",
+              "cssSelector": "meta[property=\"og:description\"]",
+              "returnValue": "attribute",
+              "attribute": "content"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9b9f1490-3c3d-4cd6-abe1-bcbc205a8219",
+      "name": "Find image and summary",
+      "type": "n8n-nodes-base.html",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        60
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Networks that get every article, and the ones that need an image.\nconst TEXT_NETWORKS = ['linkedin', 'facebook', 'threads', 'twitter', 'bluesky'];\nconst IMAGE_NETWORKS = ['instagram', 'pinterest'];\n\nconst clip = (text, max) => (text.length <= max ? text : text.slice(0, max - 1).replace(/\\s+\\S*$/, '') + '…');\n\nreturn $input.all().flatMap(({ json: page }, i) => {\n  const feedItem = $('New article in your feed').itemMatching(i).json;\n  const title = (feedItem.title || '').trim();\n  const link = (feedItem.link || '').trim();\n  if (!title || !link) return []; // nothing to share\n  // The page's share image and description; the feed's summary if the page did not load.\n  const image = String(page.ogImage || page.twitterImage || '');\n  const article = {\n    categories: feedItem.categories || [],\n    summary: page.description || feedItem.contentSnippet || '',\n    image: image.startsWith('https://') ? image : '',\n  };\n\n  const summary = clip(String(article.summary).replace(/\\s+/g, ' ').trim(), 220);\n  const hashtags = article.categories\n    .map((category) => '#' + String(category).replace(/[^\\p{L}\\p{N}]/gu, ''))\n    .filter((tag) => tag.length > 2)\n    .slice(0, 3)\n    .join(' ');\n  // Instagram and Pinterest need an image; JPG and PNG work everywhere.\n  const usableImage = /\\.(jpe?g|png)(\\?|#|$)/i.test(article.image) ? article.image : '';\n\n  return [{\n    json: {\n      title,\n      link,\n      platforms: usableImage ? [...TEXT_NETWORKS, ...IMAGE_NETWORKS] : TEXT_NETWORKS,\n      mediaUrls: usableImage ? [usableImage] : [],\n      longCaption: [title, summary, link, hashtags].filter(Boolean).join('\\n\\n'),\n      // X counts every link as 23 characters, plus 2 line breaks.\n      xCaption: clip(title, 280 - 25) + '\\n\\n' + link,\n      blueskyCaption: clip(title, 300 - link.length - 2) + '\\n\\n' + link,\n    },\n  }];\n});"
+      },
+      "id": "1185de51-ca2c-423f-9332-563b6c7119ee",
+      "name": "Build captions per network",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "post",
+        "operation": "create",
+        "mode": "draft",
+        "platforms": "={{ $json.platforms }}",
+        "caption": "={{ $json.longCaption }}",
+        "options": {
+          "overrides": {
+            "caption": [
+              {
+                "platform": "twitter",
+                "caption": "={{ $json.xCaption }}"
+              },
+              {
+                "platform": "bluesky",
+                "caption": "={{ $json.blueskyCaption }}"
+              }
+            ]
+          },
+          "mediaUrls": "={{ $json.mediaUrls }}",
+          "note": "=From the blog: {{ $json.link }}"
+        }
+      },
+      "id": "17b6a285-636d-4220-a7bb-a61d3ed4e45b",
+      "name": "Save drafts in Fuxux",
+      "type": "n8n-nodes-fuxux.fuxux",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        60
+      ]
+    }
+  ],
+  "connections": {
+    "New article in your feed": {
+      "main": [
+        [
+          {
+            "node": "Read the article page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the article page": {
+      "main": [
+        [
+          {
+            "node": "Find image and summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find image and summary": {
+      "main": [
+        [
+          {
+            "node": "Build captions per network",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build captions per network": {
+      "main": [
+        [
+          {
+            "node": "Save drafts in Fuxux",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

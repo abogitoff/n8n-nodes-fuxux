@@ -1,0 +1,297 @@
+{
+  "name": "Let your team request social posts through a form and schedule them with Fuxux",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Let your team request social posts through a form\n\nShare one form link with your team or clients. Each answer becomes a scheduled post in Fuxux, checked before it is saved.\n\n### How it works\n1. **Post request form** asks for the caption, the networks, the day and time, and an optional image link.\n2. **Check the request** turns the answers into a post: it reads the time in this workflow's time zone and refuses a time in the past, an Instagram post with no image, or an image link that is not https.\n3. A valid request is scheduled in Fuxux and the person sees when it will go out. Otherwise they see what to fix.\n\n### Setup\n1. Select your Fuxux credential in **Schedule the post in Fuxux**.\n2. Set your time zone in the workflow settings, so 09:00 means 09:00 for you.\n3. Activate the workflow and share the form's production URL.\n\n### Customization\n- Edit the network list in the form and the matching names in the Code node.\n- Switch Mode to **Save as Draft** if you want to review every request first.\n- Add a password to the form in the trigger's authentication setting.\n\n### Requirements\n- Self-hosted n8n with the community node **n8n-nodes-fuxux** (tested with 0.2.2). Install it in Settings > Community nodes ([guide](https://docs.n8n.io/integrations/community-nodes/installation/)).\n- A Fuxux account and an API key from fuxux.com/api-keys. Add it as a \"Fuxux API\" credential.",
+        "height": 760,
+        "width": 520
+      },
+      "id": "818bf5d1-9a9e-4dcd-b50d-c0f3098c4117",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -620,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Collect the request\nThe form your team fills in.",
+        "height": 320,
+        "width": 260,
+        "color": 7
+      },
+      "id": "fd77d88f-96b7-4743-af51-f676f3773c9b",
+      "name": "Section form",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Check it\nTime in the future, image for Instagram.",
+        "height": 320,
+        "width": 480,
+        "color": 7
+      },
+      "id": "602c5679-b830-4396-bafe-886762085893",
+      "name": "Section check",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        220,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Schedule and answer\nThe person sees the result.",
+        "height": 640,
+        "width": 500,
+        "color": 7
+      },
+      "id": "8615bc09-388b-43c9-8be3-98f641b31656",
+      "name": "Section save",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        720,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "formTitle": "Request a social post",
+        "formDescription": "Fill this in and the post is scheduled for you.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Caption",
+              "fieldType": "textarea",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Networks",
+              "fieldType": "checkbox",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "LinkedIn"
+                  },
+                  {
+                    "option": "Facebook"
+                  },
+                  {
+                    "option": "Instagram"
+                  },
+                  {
+                    "option": "Threads"
+                  },
+                  {
+                    "option": "X"
+                  },
+                  {
+                    "option": "Bluesky"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Day",
+              "fieldType": "date",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Time (24h, e.g. 09:30)",
+              "placeholder": "09:30",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Image link (optional)",
+              "placeholder": "https://example.com/image.jpg"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6ba64d97-9716-43e3-8373-e7276363a5a5",
+      "name": "Post request form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        20
+      ],
+      "webhookId": "cfdc35c3-957a-4c7b-96e3-1be40cd91ce7"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns the form answers into a post for Fuxux, or explains what is wrong.\nconst NETWORKS = { LinkedIn: 'linkedin', Facebook: 'facebook', Instagram: 'instagram', Threads: 'threads', X: 'twitter', Bluesky: 'bluesky' };\nconst answer = $input.first().json;\n\nconst caption = String(answer['Caption'] || '').trim();\nconst picked = [].concat(answer['Networks'] || []);\nconst platforms = picked.map((name) => NETWORKS[name]).filter(Boolean);\nconst image = String(answer['Image link (optional)'] || '').trim();\nconst time = String(answer['Time (24h, e.g. 09:30)'] || '').trim();\nconst day = String(answer['Day'] || '').slice(0, 10);\n\nconst problems = [];\nif (!caption) problems.push('Write a caption.');\nif (!platforms.length) problems.push('Pick at least one network.');\nconst hm = /^([01]?\\d|2[0-3])[:.]([0-5]\\d)$/.exec(time);\nif (!hm) problems.push('Write the time as HH:MM, for example 09:30.');\nif (image && !/^https:\\/\\//i.test(image)) problems.push('The image link must start with https://');\nif (platforms.includes('instagram') && !image) problems.push('Instagram needs an image link.');\nif (platforms.includes('twitter') && caption.length > 280) problems.push('X allows 280 characters; this caption has ' + caption.length + '.');\n\n// The day and time in this workflow's time zone (Settings > Timezone).\nconst when = hm ? DateTime.fromISO(day + 'T' + hm[1].padStart(2, '0') + ':' + hm[2]) : null;\nif (hm && (!when || !when.isValid)) problems.push('Pick a valid day.');\nelse if (when && when < DateTime.now().plus({ minutes: 5 })) problems.push('Pick a time at least 5 minutes from now.');\n\nreturn [{\n  json: {\n    ok: problems.length === 0,\n    problems: problems.join(' '),\n    caption,\n    platforms,\n    networks: picked.join(', '),\n    scheduledAt: when && when.isValid ? when.toISO() : null,\n    readableTime: when && when.isValid ? when.toFormat(\"cccc d LLLL yyyy 'at' HH:mm\") : '',\n    mediaUrls: image ? [image] : [],\n  },\n}];"
+      },
+      "id": "9d57eb39-08f4-4c61-afe6-c40fa9dc0f45",
+      "name": "Check the request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2653df49-a52d-4bc8-8867-df56d022fca8",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "66064aea-ce40-41f7-a500-a8c34abd123f",
+      "name": "Is the request valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        520,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "post",
+        "operation": "create",
+        "mode": "schedule",
+        "scheduledAt": "={{ $('Check the request').item.json.scheduledAt }}",
+        "platforms": "={{ $('Check the request').item.json.platforms }}",
+        "caption": "={{ $('Check the request').item.json.caption }}",
+        "options": {
+          "mediaUrls": "={{ $('Check the request').item.json.mediaUrls }}",
+          "note": "Requested through the n8n form"
+        }
+      },
+      "id": "485c44fa-9447-4500-903b-290c9228a182",
+      "name": "Schedule the post in Fuxux",
+      "type": "n8n-nodes-fuxux.fuxux",
+      "typeVersion": 1,
+      "position": [
+        780,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Your post is scheduled",
+        "completionMessage": "=It goes out on {{ $('Check the request').item.json.networks }} on {{ $('Check the request').item.json.readableTime }}.",
+        "options": {}
+      },
+      "id": "5b9897be-2e81-4d34-bf35-3bf916590cbc",
+      "name": "Show confirmation",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        -100
+      ],
+      "webhookId": "c187158a-3c18-43ec-85b5-e4081762af7e"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "The post was not scheduled",
+        "completionMessage": "={{ $json.problems }} Go back and send the form again.",
+        "options": {}
+      },
+      "id": "da2f56b1-ae27-4a68-9274-e561a587caaa",
+      "name": "Show what to fix",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        780,
+        180
+      ],
+      "webhookId": "d9d8c4f5-3c77-4997-9de3-a38ad5054304"
+    }
+  ],
+  "connections": {
+    "Post request form": {
+      "main": [
+        [
+          {
+            "node": "Check the request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check the request": {
+      "main": [
+        [
+          {
+            "node": "Is the request valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is the request valid?": {
+      "main": [
+        [
+          {
+            "node": "Schedule the post in Fuxux",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show what to fix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule the post in Fuxux": {
+      "main": [
+        [
+          {
+            "node": "Show confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

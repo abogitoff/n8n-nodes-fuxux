@@ -1,0 +1,194 @@
+{
+  "name": "Recycle your evergreen social posts as fresh drafts every month with Fuxux",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Recycle your evergreen social posts as fresh drafts every month\n\nGood posts are seen once and forgotten. On the 1st of each month this workflow picks up to 5 published posts from 3 to 12 months ago that still make sense today, and saves each one as a new draft in Fuxux with its original text, media and networks.\n\n### How it works\n1. **Every month** starts the run on the 1st at 09:00.\n2. **Get connected accounts** lists the networks you can post to today, and **Get published posts** reads your last 500 published posts.\n3. **Pick evergreen posts** keeps posts with at least 80 characters, skips anything dated (today, this week, a year, Black Friday and similar words), skips repeats, drops networks you have disconnected since, and spreads the picks over the period.\n4. **Save as new drafts** creates one draft per pick, with a note saying which post it came from.\n\n### Setup\n1. Select your Fuxux credential in the three Fuxux nodes.\n2. Activate the workflow. Review the drafts in your Fuxux calendar and schedule the ones you like.\n\n### Customization\n- Change the age window, the number of picks or the dated words in the Code node.\n- Switch Mode to **Schedule for Later** to repost without review.\n\n### Requirements\n- Self-hosted n8n with the community node **n8n-nodes-fuxux** (tested with 0.2.2). Install it in Settings > Community nodes ([guide](https://docs.n8n.io/integrations/community-nodes/installation/)).\n- A Fuxux account and an API key from fuxux.com/api-keys. Add it as a \"Fuxux API\" credential.",
+        "height": 740,
+        "width": 520
+      },
+      "id": "626fd166-e49e-46fb-a9f2-acc1e398c9d7",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -620,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Find old posts\nYour networks today and your published posts, newest first.",
+        "height": 320,
+        "width": 760,
+        "color": 7
+      },
+      "id": "eab4e2c9-9e3b-475f-bc89-588a3e489da6",
+      "name": "Section find",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Pick and save\nUp to 5 timeless posts become drafts.",
+        "height": 320,
+        "width": 520,
+        "color": 7
+      },
+      "id": "05a3ff22-36e8-45fd-9533-4898b21285c5",
+      "name": "Section pick",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        720,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "months",
+              "triggerAtDayOfMonth": 1,
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "e2d78c12-c550-4ee8-945a-05183157d3b0",
+      "name": "Every month",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "account",
+        "operation": "getAll"
+      },
+      "id": "a403c9f0-3b10-494c-9186-c12630036ceb",
+      "name": "Get connected accounts",
+      "type": "n8n-nodes-fuxux.fuxux",
+      "typeVersion": 1,
+      "position": [
+        240,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "post",
+        "operation": "getAll",
+        "limit": 500,
+        "filters": {
+          "status": "published",
+          "order": "published_at_desc"
+        }
+      },
+      "id": "260ff8a2-cff2-4f41-8ee3-947053bfcb94",
+      "name": "Get published posts",
+      "type": "n8n-nodes-fuxux.fuxux",
+      "typeVersion": 1,
+      "position": [
+        480,
+        20
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Picks up to 5 published posts from 3 to 12 months ago that are not tied to a date.\nconst PICKS = 5;\nconst MIN_AGE_DAYS = 90;\nconst MAX_AGE_DAYS = 365;\nconst DATED = /\\b(today|tonight|tomorrow|yesterday|this (week|month|weekend)|next week|last week|black friday|cyber monday|christmas|new year|20\\d\\d)\\b/i;\n\nconst now = Date.now();\nconst day = 24 * 60 * 60 * 1000;\nconst seen = new Set();\nconst candidates = [];\n// Networks with at least one account you can still post to.\nconst connected = new Set(\n  $('Get connected accounts').all().filter((a) => a.json.status === 'connected').map((a) => a.json.platform),\n);\n\nfor (const { json: post } of $input.all()) {\n  const published = Date.parse(post.published_at || '');\n  const age = (now - published) / day;\n  if (!(age >= MIN_AGE_DAYS && age <= MAX_AGE_DAYS)) continue;\n\n  const variants = (post.post_variants || []).filter(\n    (v) => v.status === 'published' && v.content && connected.has(v.platform),\n  );\n  if (!variants.length) continue;\n  // The longest caption stands for the post.\n  const caption = variants.map((v) => v.content).sort((a, b) => b.length - a.length)[0].trim();\n  if (caption.length < 80 || DATED.test(caption)) continue;\n\n  const key = caption.toLowerCase().replace(/\\s+/g, ' ').slice(0, 120);\n  if (seen.has(key)) continue;\n  seen.add(key);\n\n  candidates.push({\n    sourceId: post.id,\n    publishedAt: post.published_at,\n    platforms: [...new Set(variants.map((v) => v.platform))],\n    caption,\n    mediaUrls: (post.media_urls || []).slice(0, 4),\n  });\n}\n\n// Spread the picks over the whole window instead of taking the newest ones.\nconst step = Math.max(1, Math.floor(candidates.length / PICKS));\nconst picks = candidates.filter((_, i) => i % step === 0).slice(0, PICKS);\nreturn picks.map((pick) => ({ json: pick }));"
+      },
+      "id": "a5430b55-2395-4b61-828f-1511175c2f01",
+      "name": "Pick evergreen posts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "post",
+        "operation": "create",
+        "mode": "draft",
+        "platforms": "={{ $json.platforms }}",
+        "caption": "={{ $json.caption }}",
+        "options": {
+          "mediaUrls": "={{ $json.mediaUrls }}",
+          "note": "=Recycled from the post published {{ $json.publishedAt.slice(0, 10) }} ({{ $json.sourceId }})"
+        }
+      },
+      "id": "da3a17c6-df6b-4d0c-9018-6df637555df6",
+      "name": "Save as new drafts",
+      "type": "n8n-nodes-fuxux.fuxux",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        20
+      ]
+    }
+  ],
+  "connections": {
+    "Every month": {
+      "main": [
+        [
+          {
+            "node": "Get connected accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get connected accounts": {
+      "main": [
+        [
+          {
+            "node": "Get published posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get published posts": {
+      "main": [
+        [
+          {
+            "node": "Pick evergreen posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick evergreen posts": {
+      "main": [
+        [
+          {
+            "node": "Save as new drafts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

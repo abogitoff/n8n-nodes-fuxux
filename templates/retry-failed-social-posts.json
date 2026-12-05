@@ -1,0 +1,213 @@
+{
+  "name": "Retry failed social posts automatically with Fuxux",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Retry failed social posts automatically\n\nWhen a post fails on one or more networks, this workflow tries again on those networks only, with the same text and media, 30 minutes later. Failures a retry cannot fix (an expired login, a missing permission, a duplicate) become drafts with the reason in the note, so you can fix the account and send them yourself.\n\n### How it works\n1. **When a post fails** (Fuxux Trigger, Post Failed) checks every 5 minutes and fires once per failed post, including posts that went out on other networks.\n2. **Plan a retry per network** makes one item per failed network with its own caption and decides whether a retry can help.\n3. Retryable ones are scheduled again in Fuxux in 30 minutes. The rest are saved as drafts with the error.\n\n### Setup\n1. Select your Fuxux credential in the trigger and both Fuxux nodes.\n2. Activate the workflow.\n\n### Customization\n- Change the delay or the words that mean \"needs a person\" in the Code node.\n- Add a Slack or email step after **Save as draft to fix by hand** to be told about it.\n\n### Requirements\n- Self-hosted n8n with the community node **n8n-nodes-fuxux** (tested with 0.2.2). Install it in Settings > Community nodes ([guide](https://docs.n8n.io/integrations/community-nodes/installation/)).\n- A Fuxux account and an API key from fuxux.com/api-keys. Add it as a \"Fuxux API\" credential.",
+        "height": 720,
+        "width": 520
+      },
+      "id": "a50ab196-59f8-4669-a2bc-730be1457093",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -620,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Watch for failures\nChecks every 5 minutes.",
+        "height": 340,
+        "width": 520,
+        "color": 7
+      },
+      "id": "d6cf3b82-d50c-4518-8a8d-155cfe25f93d",
+      "name": "Section watch",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Retry or hand over\nOne post per failed network.",
+        "height": 600,
+        "width": 520,
+        "color": 7
+      },
+      "id": "93f16249-d6d1-45cd-b1fd-46c5421ad70c",
+      "name": "Section retry",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        480,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 5,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "event": "postFailed"
+      },
+      "id": "d0e126a6-e599-4ceb-bd83-ee4fcd2aa411",
+      "name": "When a post fails",
+      "type": "n8n-nodes-fuxux.fuxuxTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per failed network, with that network's own caption.\nconst RETRY_IN_MINUTES = 30;\n// Errors a retry cannot fix: the account or the content needs a person.\nconst NEEDS_A_PERSON = /(token|expired|reconnect|unauthori[sz]ed|permission|scope|forbidden|duplicate|not allowed|policy|rejected|format|too long|too large|invalid media|unsupported)/i;\n\nconst retryAt = DateTime.now().plus({ minutes: RETRY_IN_MINUTES }).toISO();\n\nreturn $input.all().flatMap(({ json: post }) =>\n  (post.post_variants || [])\n    .filter((variant) => variant.status === 'failed')\n    .map((variant) => {\n      const error = variant.error_message || 'unknown error';\n      return {\n        json: {\n          sourceId: post.id,\n          platform: variant.platform,\n          caption: variant.content || '',\n          mediaUrls: (post.media_urls || []).slice(0, 4),\n          error,\n          retry: !NEEDS_A_PERSON.test(error),\n          retryAt,\n        },\n      };\n    }),\n);"
+      },
+      "id": "53ad8186-5a64-4cec-8d18-5b4bd2f4a6fa",
+      "name": "Plan a retry per network",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5c627699-35b6-47d2-815b-0f6f064578df",
+              "leftValue": "={{ $json.retry }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f721618d-ae05-4bec-81bc-325f36949950",
+      "name": "Can a retry help?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        540,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "post",
+        "operation": "create",
+        "mode": "schedule",
+        "scheduledAt": "={{ $json.retryAt }}",
+        "platforms": "={{ [$json.platform] }}",
+        "caption": "={{ $json.caption }}",
+        "options": {
+          "mediaUrls": "={{ $json.mediaUrls }}",
+          "note": "=Automatic retry of post {{ $json.sourceId }} after: {{ $json.error }}"
+        }
+      },
+      "id": "efc07ef9-bd87-4c2a-a0da-bc44f0263997",
+      "name": "Schedule the retry",
+      "type": "n8n-nodes-fuxux.fuxux",
+      "typeVersion": 1,
+      "position": [
+        800,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "post",
+        "operation": "create",
+        "mode": "draft",
+        "platforms": "={{ [$json.platform] }}",
+        "caption": "={{ $json.caption }}",
+        "options": {
+          "mediaUrls": "={{ $json.mediaUrls }}",
+          "note": "=Failed and not retried ({{ $json.error }}). Fix the account in Fuxux, then schedule this draft."
+        }
+      },
+      "id": "91e703fb-dba2-4fb0-8951-33db8c51ade8",
+      "name": "Save as draft to fix by hand",
+      "type": "n8n-nodes-fuxux.fuxux",
+      "typeVersion": 1,
+      "position": [
+        800,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "When a post fails": {
+      "main": [
+        [
+          {
+            "node": "Plan a retry per network",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan a retry per network": {
+      "main": [
+        [
+          {
+            "node": "Can a retry help?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can a retry help?": {
+      "main": [
+        [
+          {
+            "node": "Schedule the retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save as draft to fix by hand",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
