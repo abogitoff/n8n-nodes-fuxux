@@ -382,13 +382,22 @@ export class Fuxux implements INodeType {
 
 			// ── Connected account: get many ──────────────────────────────────
 			{
-				displayName: 'Platform',
-				name: 'platform',
-				type: 'options',
+				displayName: 'Filters',
+				name: 'filters',
+				type: 'collection',
+				placeholder: 'Add Filter',
 				displayOptions: { show: { resource: ['account'], operation: ['getAll'] } },
-				options: [{ name: 'All Platforms', value: '' }, ...PLATFORMS],
-				default: '',
-				description: 'Only accounts on this platform',
+				default: {},
+				options: [
+					{
+						displayName: 'Platform',
+						name: 'platform',
+						type: 'options',
+						options: [...PLATFORMS],
+						default: 'linkedin',
+						description: 'Only accounts on this platform',
+					},
+				],
 			},
 		],
 	};
@@ -434,7 +443,8 @@ export class Fuxux implements INodeType {
 				let result: IDataObject | IDataObject[];
 
 				if (resource === 'account') {
-					const platform = this.getNodeParameter('platform', i, '') as string;
+					const filters = this.getNodeParameter('filters', i, {}) as IDataObject;
+					const platform = String(filters.platform ?? '');
 					const data = await fuxuxApiRequest.call(this, 'GET', '/api/accounts');
 					const accounts = (data.accounts as IDataObject[] | undefined) ?? [];
 					result = platform ? accounts.filter((account) => account.platform === platform) : accounts;

@@ -32,7 +32,7 @@ Follow the [installation guide](https://docs.n8n.io/integrations/community-nodes
 
 **Connected Account**
 
-- **Get Many**: the social accounts connected in Fuxux, optionally for one platform.
+- **Get Many**: the social accounts connected in Fuxux, optionally for one platform (Filters > Platform).
 
 The node can also be used as a tool by an n8n AI Agent.
 

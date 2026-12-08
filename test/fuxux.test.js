@@ -441,10 +441,20 @@ test('node: Connected Account lists accounts and filters by platform', async () 
 		{ id: '1', platform: 'linkedin', platform_username: 'me' },
 		{ id: '2', platform: 'twitter', platform_username: '@me' },
 	];
-	const ctx = fakeContext({ params: { resource: 'account', operation: 'getAll', platform: 'twitter' }, answers: [{ accounts }] });
+	const ctx = fakeContext({ params: { resource: 'account', operation: 'getAll', filters: { platform: 'twitter' } }, answers: [{ accounts }] });
 	const [items] = await new Fuxux().execute.call(ctx);
 	assert.deepEqual(items.map((i) => i.json.id), ['2']);
 	assert.equal(ctx.calls[0].url, 'https://www.fuxux.com/api/accounts');
+});
+
+test('node: Connected Account with no filter returns every account', async () => {
+	const accounts = [
+		{ id: '1', platform: 'linkedin', platform_username: 'me' },
+		{ id: '2', platform: 'twitter', platform_username: '@me' },
+	];
+	const ctx = fakeContext({ params: { resource: 'account', operation: 'getAll' }, answers: [{ accounts }] });
+	const [items] = await new Fuxux().execute.call(ctx);
+	assert.deepEqual(items.map((i) => i.json.id), ['1', '2']);
 });
 
 test('node: the account picker leaves out Reddit and reminder accounts', async () => {

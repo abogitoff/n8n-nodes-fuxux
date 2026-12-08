@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Connected Account > Get Many: the Platform filter moved into a Filters collection (n8n's layout for optional fields). Workflows that used it need the platform picked again under Filters > Platform; without it, every account is returned.
+
 ## 0.2.2
 
 - Post Failed trigger: fires once per failure. It is keyed on when the post failed (failed_at), so later changes to the same post no longer fire it again; posts still publishing, or sent back to scheduled to try again, wait until they finish. Failures seen before the update are not replayed. Each item has a new `failed_at` field.
