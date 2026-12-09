@@ -447,6 +447,29 @@ test('node: Connected Account lists accounts and filters by platform', async () 
 	assert.equal(ctx.calls[0].url, 'https://www.fuxux.com/api/accounts');
 });
 
+test('node: Connected Account keeps a platform saved by 0.2.2 or older', async () => {
+	const accounts = [
+		{ id: '1', platform: 'linkedin', platform_username: 'me' },
+		{ id: '2', platform: 'twitter', platform_username: '@me' },
+	];
+	const ctx = fakeContext({ params: { resource: 'account', operation: 'getAll', platform: 'twitter' }, answers: [{ accounts }] });
+	const [items] = await new Fuxux().execute.call(ctx);
+	assert.deepEqual(items.map((i) => i.json.id), ['2']);
+});
+
+test('node: Connected Account Filters platform wins over an old saved one', async () => {
+	const accounts = [
+		{ id: '1', platform: 'linkedin', platform_username: 'me' },
+		{ id: '2', platform: 'twitter', platform_username: '@me' },
+	];
+	const ctx = fakeContext({
+		params: { resource: 'account', operation: 'getAll', platform: 'twitter', filters: { platform: 'linkedin' } },
+		answers: [{ accounts }],
+	});
+	const [items] = await new Fuxux().execute.call(ctx);
+	assert.deepEqual(items.map((i) => i.json.id), ['1']);
+});
+
 test('node: Connected Account with no filter returns every account', async () => {
 	const accounts = [
 		{ id: '1', platform: 'linkedin', platform_username: 'me' },

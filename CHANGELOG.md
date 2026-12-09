@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Connected Account > Get Many: a Platform saved by 0.2.2 or older works again. 0.2.3 moved the filter into Filters and old workflows got every account; the old value is now read when Filters > Platform is empty. Filters > Platform wins when both are set.
+
 ## 0.2.3
 
 - Connected Account > Get Many: the Platform filter moved into a Filters collection (n8n's layout for optional fields). Workflows that used it need the platform picked again under Filters > Platform; without it, every account is returned.

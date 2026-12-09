@@ -399,6 +399,16 @@ export class Fuxux implements INodeType {
 					},
 				],
 			},
+			{
+				// Up to 0.2.2 the platform was a field of its own. Kept hidden so a
+				// workflow saved then keeps its filter: n8n drops saved values that
+				// have no field, and the run would return every account.
+				displayName: 'Platform (Old Setting)',
+				name: 'platform',
+				type: 'hidden',
+				displayOptions: { show: { resource: ['account'], operation: ['getAll'] } },
+				default: '',
+			},
 		],
 	};
 
@@ -444,7 +454,9 @@ export class Fuxux implements INodeType {
 
 				if (resource === 'account') {
 					const filters = this.getNodeParameter('filters', i, {}) as IDataObject;
-					const platform = String(filters.platform ?? '');
+					// The Filters choice first, else a platform saved by 0.2.2 or older.
+					const platform =
+						String(filters.platform ?? '') || String(this.getNodeParameter('platform', i, '') ?? '');
 					const data = await fuxuxApiRequest.call(this, 'GET', '/api/accounts');
 					const accounts = (data.accounts as IDataObject[] | undefined) ?? [];
 					result = platform ? accounts.filter((account) => account.platform === platform) : accounts;
