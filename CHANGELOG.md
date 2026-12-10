@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- Post > Create: Platforms and Caption are marked required, since a post can't be made without them. Caption per Platform under Options still replaces the text on one platform.
+
 ## 0.2.4
 
 - Connected Account > Get Many: a Platform saved by 0.2.2 or older works again. 0.2.3 moved the filter into Filters and old workflows got every account; the old value is now read when Filters > Platform is empty. Filters > Platform wins when both are set.

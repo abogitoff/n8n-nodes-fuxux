@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-fuxux",
-	"version": "0.2.4",
+	"version": "0.2.5",
 	"description": "Schedule and publish social media posts with Fuxux from n8n: Instagram, TikTok, YouTube, LinkedIn, X, Facebook, Threads, Bluesky, Pinterest, Discord, Telegram, Slack, Kick and Twitch.",
 	"license": "MIT",
 	"homepage": "https://www.fuxux.com/docs/automations",

@@ -155,6 +155,7 @@ export class Fuxux implements INodeType {
 				displayName: 'Platforms',
 				name: 'platforms',
 				type: 'multiOptions',
+				required: true,
 				displayOptions: { show: { resource: ['post'], operation: ['create'] } },
 				options: [...PLATFORMS],
 				default: [],
@@ -166,6 +167,7 @@ export class Fuxux implements INodeType {
 				name: 'caption',
 				type: 'string',
 				typeOptions: { rows: 4 },
+				required: true,
 				displayOptions: { show: { resource: ['post'], operation: ['create'] } },
 				default: '',
 				description:
